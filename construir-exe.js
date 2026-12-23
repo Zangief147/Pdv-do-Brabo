@@ -63,7 +63,27 @@ _exigir('./server.js');
   return bundle.length;
 }
 
-function main() {
+async function injetar(alvo) {
+  const recurso = await fs.promises.readFile(BLOB);
+  try {
+    const { inject } = require('postject');
+    const opcoes = { sentinelFuse: FUSE, overwrite: true };
+    if (process.platform === 'darwin') opcoes.machoSegmentName = 'NODE_SEA';
+    await inject(alvo, 'NODE_SEA_BLOB', recurso, opcoes);
+    return;
+  } catch (err) {
+    if (err && err.code !== 'MODULE_NOT_FOUND') throw err;
+  }
+  // sem o pacote instalado: tenta via npx
+  const comando = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  execFileSync(comando, [
+    '-y', 'postject', alvo,
+    'NODE_SEA_BLOB', BLOB,
+    '--sentinel-fuse', FUSE,
+  ], { cwd: RAIZ, stdio: 'inherit' });
+}
+
+async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) {
     console.error('Precisa de Node.js 22 ou mais novo para gerar o executável.');
     process.exit(1);
@@ -94,15 +114,10 @@ function main() {
 
   console.log('[3/4] Injetando a aplicação no binário (postject)...');
   try {
-    execFileSync('npx', [
-      '-y', 'postject', alvo,
-      'NODE_SEA_BLOB', BLOB,
-      '--sentinel-fuse', FUSE,
-    ], { cwd: RAIZ, stdio: 'inherit' });
+    await injetar(alvo);
   } catch (err) {
-    console.error('\nFalha ao injetar o postject (sem internet para baixar o pacote?).');
-    console.error('Depois de instalar (npm i -g postject) rode manualmente:');
-    console.error(`  postject ${alvo} NODE_SEA_BLOB ${BLOB} --sentinel-fuse ${FUSE}`);
+    console.error('\nFalha ao injetar o postject:', err && err.message);
+    console.error('Depois de instalar (npm i postject) rode novamente: node construir-exe.js');
     process.exit(1);
   }
 
@@ -111,4 +126,7 @@ function main() {
   console.log('Os dados ficam na subpasta data/ ao lado do executável.');
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

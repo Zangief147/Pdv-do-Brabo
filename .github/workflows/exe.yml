@@ -25,6 +25,9 @@ jobs:
           rm -rf data
           node teste.js
 
+      - name: Instalar postject
+        run: npm install --no-save postject
+
       - name: Construir executável
         run: node construir-exe.js
 
