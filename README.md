@@ -1,4 +1,4 @@
-# PDV Express — Ponto de Venda v5.0
+# PDV Express — Ponto de Venda v6.0
 
 PDV web completo com **zero dependências externas**: exige apenas Node.js 18+.
 
@@ -9,6 +9,8 @@ node server.js
 ```
 
 Abra `http://localhost:3000` no navegador.
+
+📱 **Para instalar como app**: abra o endereço no Chrome/Edge e clique em "Instalar" (ou no ícone de instalação na barra de endereço). No celular, use "Adicionar à tela inicial".
 
 > Porta/host alternativos: `PORT=4000 HOST=0.0.0.0 node server.js` · Testes: `node teste.js` · Executável: `node construir-exe.js` · Docker: `docker compose up -d`
 
@@ -68,6 +70,10 @@ Ao abrir o sistema pela primeira vez, a tela inicial pede a criação do **usuá
 - **Valor do estoque a custo** (admin): cartão no resumo com quanto há de mercadoria parada, somado pelo custo
 - **Filtro por operador no histórico**: selecione um operador e veja somente as vendas dele
 - **Docker opcional**: `Dockerfile` + `docker-compose.yml` prontos para hospedar em servidor/VPS — `docker compose up -d` sobe na porta 3000 com os dados persistidos em `./data`
+- **Comandas / mesas** (modo restaurante): aba própria com grade de mesas abertas; abra a mesa, lance itens (com reserva de estoque), remova, e finalize com desconto, qualquer forma de pagamento ou fiado — a comanda vira uma venda normal com a mesa registrada e baixa o estoque; cancelamento com motivo só para admin, tudo na auditoria
+- **Etiquetas de preço com código de barras**: botão 🏷 em cada produto gera etiquetas para imprimir em grade (nome, código de barras e preço) — **EAN-13** para códigos de 13 dígitos e **Code 39** para os demais, desenhados em SVG puro
+- **Cupom térmico**: cada venda tem botão de impressão em layout térmico de **32 colunas (58 mm)** ou **48 colunas (80 mm)** (configurável em Ajustes) + botão para **baixar arquivo .prn com comandos ESC/POS** (imprime e corta o papel) para enviar direto à impressora térmica
+- **App instalável (PWA)**: no celular ou desktop, o navegador oferece "Instalar app" — o PDV abre em tela cheia com ícone próprio; service worker mantém a interface em cache (a API continua sempre online para não arriscar dados)
 - **Segurança**: senhas com scrypt + salt, sessões com expiração (12h), preços validados no servidor, todas as rotas exigem login, limitador de tentativas no login (8 erros em 5 min bloqueiam temporariamente), graceful shutdown (SIGINT/SIGTERM preservam o banco) e **cabeçalhos de segurança HTTP** (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`)
 
 ## Dados
@@ -84,13 +90,16 @@ rm -rf data
 pdv/
 ├── server.js        # API REST + servidor estático (http puro)
 ├── db.js            # persistência JSON (inclui migração de caixa único → multi-caixa)
-├── teste.js         # 121 testes end-to-end
+├── teste.js         # 141 testes end-to-end
 ├── construir-exe.js # gera o executável único (SEA do Node 22)
 ├── Dockerfile / docker-compose.yml  # hospedagem opcional em servidor
+├── gerar-icones.js   # regera os ícones do PWA (PNG puro, sem dependências)
 ├── data/db.json     # base de dados (gerado em runtime)
 ├── data/auditoria.log  # trilha de auditoria (JSON por linha)
 └── public/
-    ├── index.html   # interface (9 abas)
+    ├── index.html   # interface (10 abas)
+    ├── manifest.webmanifest / sw.js  # PWA (app instalável)
+    ├── icons/       # ícones do PWA
     ├── style.css
     └── app.js       # lógica do frontend
 ```
@@ -119,6 +128,11 @@ pdv/
 | GET | `/api/operadores` · POST/PUT/DELETE | admin | gestão de usuários |
 | GET | `/api/backup` | admin | download do banco |
 | POST | `/api/restaurar` | admin | restaura backup (cópia prévia automática) |
+| GET/POST | `/api/comandas` | logado | lista comandas abertas / abre mesa |
+| POST | `/api/comandas/:id/itens` | logado | lança item na comanda (reserva estoque) |
+| DELETE | `/api/comandas/:id/itens/:idx` | logado | remove item da comanda |
+| POST | `/api/comandas/:id/finalizar` | logado | finaliza comanda (vira venda) |
+| DELETE | `/api/comandas/:id` | admin | cancela comanda com motivo |
 | GET/POST | `/api/clientes` | logado | cadastro de clientes |
 | GET/PUT/DELETE | `/api/clientes/:id` | logado / DELETE admin | cliente + extrato |
 | POST | `/api/clientes/:id/receber` | logado | recebimento de fiado |

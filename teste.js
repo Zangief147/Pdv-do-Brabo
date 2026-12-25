@@ -30,8 +30,7 @@ function getArquivo(caminho) {
     require('http').get({ host: '127.0.0.1', port: 3123, path: caminho }, (resp) => {
       let buf = '';
       resp.on('data', (c) => (buf += c));
-      resp.on('end', () => resolve({ status: resp.statusCode, body: buf }));
-      resolve({ status: resp.statusCode, body: buf, headers: resp.headers });
+      resp.on('end', () => resolve({ status: resp.statusCode, body: buf, headers: resp.headers }));
     }).on('error', reject);
   });
 }
@@ -355,7 +354,7 @@ const assert = (cond, msg) => {
 
   r = await req('GET', 'configuracao', null, tokenBruno);
   assert(r.status === 200 && String(r.body.configuracao.loja.logo || '').startsWith('data:'), 'logo vai para o cupom do operador');
-  assert(r.body.versao === '5.0.0', `versão 5.0.0 (${r.body.versao})`);
+  assert(r.body.versao === '6.0.0', `versão 6.0.0 (${r.body.versao})`);
 
   /* ---------- v5: seguran\u00e7a, estoque a custo e restaura\u00e7\u00e3o ---------- */
 
@@ -383,6 +382,71 @@ const assert = (cond, msg) => {
 
   r = await req('GET', 'configuracao', null, tokenAdmin);
   assert(r.status === 200, 'sess\u00e3o preservada ap\u00f3s restaura\u00e7\u00e3o');
+
+  /* ---------- v6: comandas / mesas ---------- */
+
+  r = await req('GET', 'comandas', null, tokenBruno);
+  assert(r.status === 200 && r.body.length === 0, 'nenhuma comanda aberta no in\u00edcio');
+
+  r = await req('POST', 'comandas', { mesa: 'Mesa 42' }, tokenBruno);
+  assert(r.status === 201 && r.body.id > 0, 'comanda aberta pelo operador');
+  const idComanda = r.body.id;
+
+  r = await req('POST', 'comandas', { mesa: 'mesa 42' }, tokenAdmin);
+  assert(r.status === 400, 'mesa duplicada rejeitada (case-insensitive)');
+
+  r = await req('GET', 'produtos', null, tokenAdmin);
+  assert(r.status === 200 && r.body.length > 0, 'produtos dispon\u00edveis para a comanda');
+  const prodComanda = r.body[0];
+  const estoqueAntes = prodComanda.estoque;
+
+  r = await req('POST', `comandas/${idComanda}/itens`, { produtoId: prodComanda.id, qtd: 2 }, tokenBruno);
+  assert(r.status === 200 && r.body.itens.length === 1 && r.body.itens[0].qtd === 2, 'item adicionado \u00e0 comanda');
+  const totalComanda = r.body.itens[0].total;
+
+  r = await req('POST', `comandas/${idComanda}/itens`, { produtoId: prodComanda.id, qtd: 999999 }, tokenBruno);
+  assert(r.status === 400, 'estoque insuficiente rejeitado na comanda');
+
+  r = await req('DELETE', `comandas/${idComanda}/itens/0`, null, tokenBruno);
+  assert(r.status === 204, 'item removido da comanda');
+  r = await req('GET', 'comandas', null, tokenBruno);
+  assert(r.body[0].itens.length === 0, 'comanda ficou sem itens');
+
+  r = await req('POST', `comandas/${idComanda}/itens`, { produtoId: prodComanda.id, qtd: 2 }, tokenBruno);
+  assert(r.status === 200 && Number(r.body.itens[0].total) === Number(totalComanda), 'item re-adicionado com total correto');
+
+  r = await req('POST', 'caixa/abrir', { fundo: 0 }, tokenBruno);
+  assert(r.status === 200 || r.status === 400, 'caixa do operador aberto (ou j\u00e1 estava)');
+
+  r = await req('POST', `comandas/${idComanda}/finalizar`, { pagamentos: [{ forma: 'dinheiro', valor: totalComanda }] }, tokenBruno);
+  assert(r.status === 201 && r.body.mesa === 'Mesa 42' && Number(r.body.total) === Number(totalComanda), 'comanda finalizada vira venda com a mesa');
+  assert(r.body.obs === 'Comanda Mesa 42', 'venda da comanda registra a mesa na observa\u00e7\u00e3o');
+
+  r = await req('GET', 'comandas', null, tokenBruno);
+  assert(r.body.length === 0, 'comanda encerrada ap\u00f3s finalizar');
+
+  r = await req('GET', 'produtos', null, tokenBruno);
+  assert(Number(r.body[0].estoque) === Number(estoqueAntes - 2), 'estoque baixado ao finalizar a comanda');
+
+  r = await req('POST', 'comandas', { mesa: 'Mesa 43' }, tokenBruno);
+  const idComanda2 = r.body.id;
+  r = await req('DELETE', `comandas/${idComanda2}`, null, tokenBruno);
+  assert(r.status === 403, 'operador n\u00e3o cancela comanda');
+  r = await req('DELETE', `comandas/${idComanda2}`, { motivo: 'cliente desistiu' }, tokenAdmin);
+  assert(r.status === 204, 'admin cancela comanda com motivo');
+
+  r = await req('PUT', 'configuracao', { cupom: { mensagem: 'Volte sempre!', colunas: 48 } }, tokenAdmin);
+  assert(r.status === 200 && r.body.configuracao.cupom.colunas === 48, 'colunas do cupom t\u00e9rmico salvas (48)');
+
+  r = await getArquivo('/manifest.webmanifest');
+  const manifest = JSON.parse(r.body);
+  assert(r.status === 200 && manifest.name === 'PDV do Brabo' && manifest.display === 'standalone', 'manifest PWA servido');
+
+  r = await getArquivo('/sw.js');
+  assert(r.status === 200 && r.body.includes("CACHE = 'pdv-v6'"), 'service worker servido');
+
+  r = await getArquivo('/icons/icon-192.png');
+  assert(r.status === 200 && r.headers['content-type'] === 'image/png', '\u00edcone do PWA servido');
 
   r = await req('GET', 'saude');
 

@@ -377,3 +377,24 @@ body.tema-escuro .badge-status.em_andamento { background: #0c2744; color: #93c5f
 body.tema-escuro .badge-status.pronta { background: #0b2916; color: #86efac; }
 body.tema-escuro .badge-status.entregue { background: #1e293b; color: #cbd5e1; }
 body.tema-escuro .badge-status.cancelada { background: #3f1212; color: #fca5a5; }
+
+/* ---------- mesas / comandas ---------- */
+.grade-mesas { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.cartao-mesa { background: var(--painel); border: 1px solid var(--borda); border-radius: 10px; padding: 14px; cursor: pointer; transition: border-color 0.15s; }
+.cartao-mesa:hover { border-color: #059669; }
+.cartao-mesa h3 { margin: 0 0 6px; font-size: 1.05rem; }
+.cartao-mesa .mesa-info { color: #94a3b8; font-size: 0.85rem; }
+.cartao-mesa .mesa-total { font-size: 1.1rem; font-weight: 700; margin-top: 6px; }
+
+/* ---------- cupom termico e etiquetas (impressao) ---------- */
+.termica, .etiquetas-print { display: none; }
+.termica pre { font-family: "Courier New", monospace; font-size: 12px; line-height: 1.25; white-space: pre; margin: 0; }
+@media print {
+  body > header, body > main, .modal, .toast, .login { display: none !important; }
+  .termica { display: block; font-family: "Courier New", monospace; font-size: 12px; }
+  .etiquetas-print { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6mm; }
+  .etiqueta { border: 1px dashed #999; padding: 2mm; text-align: center; page-break-inside: avoid; font-family: "Segoe UI", sans-serif; }
+  .etiqueta .et-nome { font-size: 11px; font-weight: 600; }
+  .etiqueta .et-preco { font-size: 14px; font-weight: 700; }
+  .etiqueta svg { max-width: 90%; height: 40px; }
+}

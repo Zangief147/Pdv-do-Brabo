@@ -12,7 +12,7 @@ const ehSea = sea.isSea();
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const VERSAO = '5.0.0';
+const VERSAO = '6.0.0';
 const SESSAO_MS = 12 * 60 * 60 * 1000;
 const LOGIN_MAX_TENTATIVAS = Number(process.env.PDV_LOGIN_MAX_TENTATIVAS) || 8;
 const LOGIN_JANELA_MS = Number(process.env.PDV_LOGIN_JANELA_MS) || 5 * 60 * 1000;
@@ -29,6 +29,7 @@ const MIME = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json',
 };
 
 /* ================= utilidades ================= */
@@ -501,6 +502,7 @@ async function rotear(req, res, url) {
       }
     }
     if (typeof corpo.cupom?.mensagem === 'string') db.configuracao.cupom.mensagem = corpo.cupom.mensagem.trim();
+    if ([32, 48].includes(Number(corpo.cupom?.colunas))) db.configuracao.cupom.colunas = Number(corpo.cupom.colunas);
     salvar();
     audit(usuario, 'config-alterada');
     return json(res, 200, { configuracao: db.configuracao });
@@ -903,24 +905,21 @@ async function rotear(req, res, url) {
     return json(res, 200, vendas.map(vendaJSON));
   }
 
-  if (pathname === '/api/vendas' && method === 'POST') {
-    const propria = caixaDe(usuario.id, false);
-    if (!propria || !propria.aberto) return json(res, 400, { erro: 'Abra o seu caixa antes de vender' });
-    const corpo = await lerCorpo(req);
+async function criarVenda(usuario, corpo) {
     const itens = Array.isArray(corpo.itens) ? corpo.itens : [];
-    if (!itens.length) return json(res, 400, { erro: 'Venda sem itens' });
+    if (!itens.length) return { status: 400, erro: 'Venda sem itens' };
 
     const processados = [];
     for (const item of itens) {
       const produto = db.produtos.find((p) => p.id === Number(item.produtoId));
-      if (!produto) return json(res, 400, { erro: `Produto ${item.produtoId} não encontrado` });
+      if (!produto) return { status: 400, erro: `Produto ${item.produtoId} não encontrado` };
       const qtd = Number(item.qtd);
-      if (!Number.isFinite(qtd) || qtd <= 0) return json(res, 400, { erro: 'Quantidade inválida' });
+      if (!Number.isFinite(qtd) || qtd <= 0) return { status: 400, erro: 'Quantidade inválida' };
       if (produto.estoque < qtd) {
-        return json(res, 400, { erro: `Estoque insuficiente para "${produto.nome}" (disponível: ${produto.estoque})` });
+        return { status: 400, erro: `Estoque insuficiente para "${produto.nome}" (disponível: ${produto.estoque})` };
       }
       if (item.precoUnit !== undefined && brl(item.precoUnit) !== produto.preco) {
-        return json(res, 400, { erro: `Preço alterado para "${produto.nome}". Atualize o carrinho.` });
+        return { status: 400, erro: `Preço alterado para "${produto.nome}". Atualize o carrinho.` };
       }
       processados.push({ produto, qtd });
     }
@@ -938,7 +937,7 @@ async function rotear(req, res, url) {
 
     const subtotal = brl(itensVenda.reduce((s, i) => s + i.total, 0));
     const desconto = brl(Number(corpo.desconto) || 0);
-    if (desconto < 0 || desconto > subtotal) return json(res, 400, { erro: 'Desconto inválido' });
+    if (desconto < 0 || desconto > subtotal) return { status: 400, erro: 'Desconto inválido' };
     const total = brl(subtotal - desconto);
 
     const pagamentos = (Array.isArray(corpo.pagamentos) ? corpo.pagamentos : []).map((p) => ({
@@ -949,14 +948,14 @@ async function rotear(req, res, url) {
     let clienteFiado = null;
     if (temFiado) {
       clienteFiado = db.clientes.find((c) => c.id === Number(corpo.clienteId));
-      if (!clienteFiado) return json(res, 400, { erro: 'Venda fiado exige cliente cadastrado' });
+      if (!clienteFiado) return { status: 400, erro: 'Venda fiado exige cliente cadastrado' };
     }
     const somaPago = brl(pagamentos.reduce((s, p) => s + p.valor, 0));
-    if (somaPago < total) return json(res, 400, { erro: 'Valor pago menor que o total' });
+    if (somaPago < total) return { status: 400, erro: 'Valor pago menor que o total' };
     const troco = brl(somaPago - total);
     const dinheiroPago = brl(pagamentos.filter((p) => p.forma === 'dinheiro').reduce((s, p) => s + p.valor, 0));
     if (temFiado && troco > dinheiroPago + 0.005) {
-      return json(res, 400, { erro: 'Troco não pode ser financiado com fiado' });
+      return { status: 400, erro: 'Troco não pode ser financiado com fiado' };
     }
 
     for (const { produto, qtd } of processados) produto.estoque = brl(produto.estoque - qtd);
@@ -990,7 +989,124 @@ async function rotear(req, res, url) {
     db.vendas.push(venda);
     salvar();
     audit(usuario, 'venda', { id: venda.id, total, desconto });
-    return json(res, 201, vendaJSON(venda));
+    return { venda };
+}
+
+  if (pathname === '/api/vendas' && method === 'POST') {
+    const propria = caixaDe(usuario.id, false);
+    if (!propria || !propria.aberto) return json(res, 400, { erro: 'Abra o seu caixa antes de vender' });
+    const resultado = await criarVenda(usuario, await lerCorpo(req));
+    if (resultado.erro) return json(res, resultado.status, { erro: resultado.erro });
+    return json(res, 201, vendaJSON(resultado.venda));
+  }
+
+  /* ---------- comandas / mesas ---------- */
+
+  if (pathname === '/api/comandas' && method === 'GET') {
+    return json(res, 200, db.comandas);
+  }
+
+  if (pathname === '/api/comandas' && method === 'POST') {
+    const corpo = await lerCorpo(req);
+    const mesa = String(corpo.mesa || '').trim();
+    if (!mesa) return json(res, 400, { erro: 'Informe o nome da mesa/comanda' });
+    if (db.comandas.some((c) => c.mesa.toLowerCase() === mesa.toLowerCase())) {
+      return json(res, 400, { erro: `Já existe uma comanda aberta para "${mesa}"` });
+    }
+    const comanda = {
+      id: db.seqComanda++,
+      mesa,
+      abertaEm: new Date().toISOString(),
+      abertaPor: usuario.nome,
+      itens: [],
+    };
+    db.comandas.push(comanda);
+    salvar();
+    audit(usuario, 'comanda-aberta', { id: comanda.id, mesa });
+    return json(res, 201, comanda);
+  }
+
+  const mComandaItens = pathname.match(/^\/api\/comandas\/(\d+)\/itens$/);
+  if (mComandaItens && method === 'POST') {
+    const comanda = db.comandas.find((c) => c.id === Number(mComandaItens[1]));
+    if (!comanda) return json(res, 404, { erro: 'Comanda não encontrada' });
+    const corpo = await lerCorpo(req);
+    const produto = db.produtos.find((p) => p.id === Number(corpo.produtoId));
+    if (!produto) return json(res, 400, { erro: 'Produto não encontrado' });
+    const qtd = Number(corpo.qtd);
+    if (!Number.isFinite(qtd) || qtd <= 0) return json(res, 400, { erro: 'Quantidade inválida' });
+    const reservado = db.comandas.reduce(
+      (s, c) => s + c.itens.filter((i) => i.produtoId === produto.id).reduce((s2, i) => s2 + i.qtd, 0),
+      0
+    );
+    if (produto.estoque < reservado + qtd) {
+      return json(res, 400, { erro: `Estoque insuficiente para "${produto.nome}" (disponível: ${brl(produto.estoque - reservado)})` });
+    }
+    const existente = comanda.itens.find((i) => i.produtoId === produto.id && brl(i.precoUnit) === produto.preco);
+    if (existente) existente.qtd = brl(existente.qtd + qtd);
+    else {
+      comanda.itens.push({
+        produtoId: produto.id,
+        codigo: produto.codigo,
+        nome: produto.nome,
+        unidade: produto.unidade,
+        qtd,
+        precoUnit: produto.preco,
+        custoUnit: produto.custo || 0,
+        total: brl(qtd * produto.preco),
+      });
+    }
+    for (const i of comanda.itens) i.total = brl(i.qtd * i.precoUnit);
+    salvar();
+    audit(usuario, 'comanda-item', { id: comanda.id, mesa: comanda.mesa, produto: produto.nome, qtd });
+    return json(res, 200, comanda);
+  }
+
+  const mComandaItem = pathname.match(/^\/api\/comandas\/(\d+)\/itens\/(\d+)$/);
+  if (mComandaItem && method === 'DELETE') {
+    const comanda = db.comandas.find((c) => c.id === Number(mComandaItem[1]));
+    if (!comanda) return json(res, 404, { erro: 'Comanda não encontrada' });
+    const idx = Number(mComandaItem[2]);
+    if (!comanda.itens[idx]) return json(res, 404, { erro: 'Item não encontrado na comanda' });
+    const [removido] = comanda.itens.splice(idx, 1);
+    salvar();
+    audit(usuario, 'comanda-item-removido', { id: comanda.id, mesa: comanda.mesa, item: removido.nome });
+    return json(res, 204, null);
+  }
+
+  const mComandaFinalizar = pathname.match(/^\/api\/comandas\/(\d+)\/finalizar$/);
+  if (mComandaFinalizar && method === 'POST') {
+    const comanda = db.comandas.find((c) => c.id === Number(mComandaFinalizar[1]));
+    if (!comanda) return json(res, 404, { erro: 'Comanda não encontrada' });
+    if (!comanda.itens.length) return json(res, 400, { erro: 'Comanda sem itens' });
+    const propria = caixaDe(usuario.id, false);
+    if (!propria || !propria.aberto) return json(res, 400, { erro: 'Abra o seu caixa antes de finalizar' });
+    const corpo = await lerCorpo(req);
+    const resultado = await criarVenda(usuario, {
+      itens: comanda.itens.map((i) => ({ produtoId: i.produtoId, qtd: i.qtd, precoUnit: i.precoUnit })),
+      desconto: corpo.desconto,
+      pagamentos: corpo.pagamentos,
+      clienteId: corpo.clienteId,
+      cliente: corpo.cliente,
+      obs: `Comanda ${comanda.mesa}`,
+    });
+    if (resultado.erro) return json(res, resultado.status, { erro: resultado.erro });
+    db.comandas = db.comandas.filter((c) => c.id !== comanda.id);
+    salvar();
+    audit(usuario, 'comanda-finalizada', { id: comanda.id, mesa: comanda.mesa, vendaId: resultado.venda.id, total: resultado.venda.total });
+    return json(res, 201, { ...vendaJSON(resultado.venda), mesa: comanda.mesa });
+  }
+
+  const mComanda = pathname.match(/^\/api\/comandas\/(\d+)$/);
+  if (mComanda && method === 'DELETE') {
+    if (!exigirAdmin({ usuario }, res)) return;
+    const comanda = db.comandas.find((c) => c.id === Number(mComanda[1]));
+    if (!comanda) return json(res, 404, { erro: 'Comanda não encontrada' });
+    const corpo = await lerCorpo(req);
+    db.comandas = db.comandas.filter((c) => c.id !== comanda.id);
+    salvar();
+    audit(usuario, 'comanda-cancelada', { id: comanda.id, mesa: comanda.mesa, motivo: String(corpo.motivo || '') });
+    return json(res, 204, null);
   }
 
   if ((m = pathname.match(/^\/api\/vendas\/(\d+)\/cancelar$/)) && method === 'POST') {

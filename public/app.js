@@ -18,6 +18,8 @@ const estado = {
   ordens: [],
   osEditando: null,
   logoPendente: '',
+  comandaAtual: null,
+  etiquetaProduto: null,
 };
 
 /* ---------- infraestrutura ---------- */
@@ -189,6 +191,7 @@ $('#btnSair').addEventListener('click', async () => {
 const carregadoresPorAba = {
   produtos: carregarAbaProdutos,
   clientes: carregarClientes,
+  mesas: carregarMesas,
   os: carregarOs,
   historico: carregarHistorico,
   relatorios: carregarRelatorio,
@@ -534,6 +537,7 @@ async function renderProdutos(filtro = '') {
         <td class="${p.estoque <= 3 ? 'estoque-baixo' : ''}">${p.estoque}</td>
         <td>
           ${estado.usuario.role === 'admin' ? `<button class="btn secundario mini" data-entrada="${p.id}">＋ Estq</button>` : ''}
+          <button class="btn secundario mini" data-etiqueta="${p.id}" title="Etiquetas com código de barras">🏷</button>
           <button class="btn secundario mini" data-editar="${p.id}">Editar</button>
         </td>
       </tr>`
@@ -544,6 +548,9 @@ async function renderProdutos(filtro = '') {
   );
   $('#corProdutos').querySelectorAll('[data-entrada]').forEach((b) =>
     b.addEventListener('click', () => abrirModalEntrada(Number(b.dataset.entrada)))
+  );
+  $('#corProdutos').querySelectorAll('[data-etiqueta]').forEach((b) =>
+    b.addEventListener('click', () => abrirModalEtiqueta(Number(b.dataset.etiqueta)))
   );
 }
 
@@ -852,7 +859,9 @@ function renderHistorico() {
             <td>${v.pagamentos.map((p) => `${p.forma}: ${brl(p.valor)}`).join(', ')}</td>
             <td>${escapar(v.operador)}</td>
             <td>
-              <button class="btn secundario mini" data-imprimir="${v.id}">🖨</button>
+              <button class="btn secundario mini" data-imprimir="${v.id}" title="Cupom normal">🖨</button>
+              <button class="btn secundario mini" data-termica="${v.id}" title="Cupom térmico">🧾</button>
+              <button class="btn secundario mini" data-prn="${v.id}" title="Baixar arquivo ESC/POS (.prn)">⬇</button>
               ${!cancelada && estado.usuario.role === 'admin' ? `<button class="btn perigo mini" data-cancelar="${v.id}">✕</button>` : ''}
             </td>
           </tr>`;
@@ -876,6 +885,18 @@ function renderHistorico() {
       } catch (err) {
         toast(err.message, 'erro');
       }
+    })
+  );
+  $('#corHistorico').querySelectorAll('[data-termica]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const venda = estado.vendasCache.find((v) => v.id === Number(b.dataset.termica));
+      if (venda) imprimirTermica(venda);
+    })
+  );
+  $('#corHistorico').querySelectorAll('[data-prn]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const venda = estado.vendasCache.find((v) => v.id === Number(b.dataset.prn));
+      if (venda) baixarPrn(venda);
     })
   );
 }
@@ -1358,6 +1379,7 @@ async function carregarAjustes() {
   $('#cfgEndereco').value = configuracao.loja.endereco || '';
   $('#cfgTelefone').value = configuracao.loja.telefone || '';
   $('#cfgMensagem').value = configuracao.cupom.mensagem || '';
+  $('#cfgColunas').value = String(configuracao.cupom.colunas || 32);
   estado.logoPendente = configuracao.loja.logo || '';
   if (estado.logoPendente) {
     $('#cfgLogoPreview').src = estado.logoPendente;
@@ -1444,7 +1466,7 @@ $('#btnSalvarConfig').addEventListener('click', async () => {
       method: 'PUT',
       body: {
         loja: { nome: $('#cfgNome').value, cnpj: $('#cfgCnpj').value, endereco: $('#cfgEndereco').value, telefone: $('#cfgTelefone').value, logo: estado.logoPendente ?? '' },
-        cupom: { mensagem: $('#cfgMensagem').value },
+        cupom: { mensagem: $('#cfgMensagem').value, colunas: Number($('#cfgColunas').value) || 32 },
       },
     });
     estado.cfg = r.configuracao;
@@ -1495,6 +1517,329 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+/* ---------- mesas / comandas ---------- */
+
+async function carregarMesas() {
+  const comandas = await api('comandas');
+  $('#gradeMesas').innerHTML = comandas.length
+    ? comandas
+        .map(
+          (c) => `
+      <div class="cartao-mesa" data-comanda="${c.id}">
+        <h3>🍴 ${escapar(c.mesa)}</h3>
+        <div class="mesa-info">${c.itens.length} item(ns) · aberta por ${escapar(c.abertaPor)}</div>
+        <div class="mesa-total">${brl(c.itens.reduce((s, i) => s + i.total, 0))}</div>
+      </div>`
+        )
+        .join('')
+    : '<p style="color:#94a3b8">Nenhuma mesa aberta. Abra uma comanda acima para começar.</p>';
+  $('#gradeMesas').querySelectorAll('[data-comanda]').forEach((card) =>
+    card.addEventListener('click', () => abrirModalComanda(Number(card.dataset.comanda)))
+  );
+}
+
+$('#btnAbrirMesa').addEventListener('click', async () => {
+  const mesa = $('#novaMesa').value.trim();
+  if (!mesa) return toast('Informe o nome da mesa/comanda', 'erro');
+  try {
+    const comanda = await api('comandas', { method: 'POST', body: { mesa } });
+    $('#novaMesa').value = '';
+    toast(`Comanda "${comanda.mesa}" aberta`, 'ok');
+    await carregarMesas();
+    abrirModalComanda(comanda.id);
+  } catch (err) {
+    toast(err.message, 'erro');
+  }
+});
+
+async function abrirModalComanda(id) {
+  const comanda = (await api('comandas')).find((c) => c.id === id);
+  if (!comanda) return;
+  estado.comandaAtual = comanda;
+  $('#tituloComanda').textContent = `Comanda — ${comanda.mesa}`;
+  if ($('#selComandaProduto').dataset.carregado !== '1') {
+    if (!estado.produtos.length) await carregarProdutos();
+    $('#selComandaProduto').innerHTML =
+      '<option value="">Escolha o produto...</option>' +
+      estado.produtos.map((p) => `<option value="${p.id}">${escapar(p.nome)} — ${brl(p.preco)} (estq ${p.estoque})</option>`).join('');
+    $('#selComandaProduto').dataset.carregado = '1';
+  }
+  $('#selClienteComanda').classList.add('hidden');
+  $('#selClienteComanda').innerHTML = '';
+  $('#descComanda').value = 0;
+  $('#pagoComanda').value = '';
+  $('#btnCancelarComanda').classList.toggle('hidden', estado.usuario.role !== 'admin');
+  renderComanda();
+  modal('modalComanda', true);
+}
+
+function renderComanda() {
+  const c = estado.comandaAtual;
+  if (!c) return;
+  $('#corComanda').innerHTML = c.itens.length
+    ? c.itens
+        .map(
+          (i, idx) => `
+        <tr>
+          <td>${escapar(i.nome)}</td>
+          <td>${i.qtd}</td>
+          <td>${brl(i.precoUnit)}</td>
+          <td>${brl(i.total)}</td>
+          <td><button class="btn perigo mini" data-rem-item="${idx}">✕</button></td>
+        </tr>`
+        )
+        .join('')
+    : '<tr><td colspan="5" style="text-align:center;color:#94a3b8">Sem itens — adicione acima</td></tr>';
+  $('#totalComanda').textContent = brl(c.itens.reduce((s, i) => s + i.total, 0));
+  $('#corComanda').querySelectorAll('[data-rem-item]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      try {
+        await api(`comandas/${c.id}/itens/${b.dataset.remItem}`, { method: 'DELETE' });
+        estado.comandaAtual = (await api('comandas')).find((x) => x.id === c.id);
+        renderComanda();
+      } catch (err) {
+        toast(err.message, 'erro');
+      }
+    })
+  );
+}
+
+$('#btnAddItemComanda').addEventListener('click', async () => {
+  const c = estado.comandaAtual;
+  if (!c) return;
+  const produtoId = Number($('#selComandaProduto').value);
+  const qtd = Number($('#qtdComanda').value);
+  if (!produtoId || !(qtd > 0)) return toast('Escolha o produto e a quantidade', 'erro');
+  try {
+    estado.comandaAtual = await api(`comandas/${c.id}/itens`, { method: 'POST', body: { produtoId, qtd } });
+    $('#qtdComanda').value = 1;
+    renderComanda();
+  } catch (err) {
+    toast(err.message, 'erro');
+  }
+});
+
+$('#selFormaComanda').addEventListener('change', async () => {
+  const fiado = $('#selFormaComanda').value === 'fiado';
+  $('#selClienteComanda').classList.toggle('hidden', !fiado);
+  if (fiado && !$('#selClienteComanda').options.length) {
+    const clientes = await api('clientes');
+    $('#selClienteComanda').innerHTML =
+      '<option value="">Cliente do fiado...</option>' +
+      clientes.map((cl) => `<option value="${cl.id}">${escapar(cl.nome)}</option>`).join('');
+  }
+});
+
+$('#btnFinalizarComanda').addEventListener('click', async () => {
+  const c = estado.comandaAtual;
+  if (!c) return;
+  if (!c.itens.length) return toast('Comanda sem itens', 'erro');
+  const forma = $('#selFormaComanda').value;
+  const desconto = Number($('#descComanda').value) || 0;
+  const total = c.itens.reduce((s, i) => s + i.total, 0);
+  const pago = $('#pagoComanda').value === '' ? total - desconto : Number($('#pagoComanda').value);
+  const corpo = { desconto, pagamentos: [{ forma, valor: pago }] };
+  if (forma === 'fiado') {
+    corpo.clienteId = Number($('#selClienteComanda').value);
+    if (!corpo.clienteId) return toast('Fiado exige cliente cadastrado', 'erro');
+  }
+  try {
+    const venda = await api(`comandas/${c.id}/finalizar`, { method: 'POST', body: corpo });
+    modal('modalComanda', false);
+    estado.comandaAtual = null;
+    toast(`Mesa "${venda.mesa}" finalizada — ${brl(venda.total)}`, 'ok');
+    imprimirCupom(venda);
+    carregarMesas();
+  } catch (err) {
+    toast(err.message, 'erro');
+  }
+});
+
+$('#btnCancelarComanda').addEventListener('click', async () => {
+  const c = estado.comandaAtual;
+  if (!c) return;
+  const motivo = prompt(`Motivo do cancelamento da comanda "${c.mesa}":`);
+  if (motivo === null) return;
+  try {
+    await api(`comandas/${c.id}`, { method: 'DELETE', body: { motivo } });
+    modal('modalComanda', false);
+    estado.comandaAtual = null;
+    toast('Comanda cancelada', 'ok');
+    carregarMesas();
+  } catch (err) {
+    toast(err.message, 'erro');
+  }
+});
+
+$('#btnFecharComanda').addEventListener('click', () => {
+  modal('modalComanda', false);
+  estado.comandaAtual = null;
+  carregarMesas();
+});
+
+/* ---------- etiquetas com codigo de barras ---------- */
+
+const EAN13_L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+const EAN13_G = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'];
+const EAN13_R = ['1110010', '1100110', '1101100', '1000010', '1011100', '1001110', '1010000', '1000100', '1001000', '1110100'];
+const EAN13_PAR = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+
+function ean13Binario(codigo) {
+  const d = codigo.split('').map(Number);
+  const soma = d.slice(0, 12).reduce((s, n, i) => s + n * (i % 2 ? 3 : 1), 0);
+  if ((10 - (soma % 10)) % 10 !== d[12]) return null;
+  const par = EAN13_PAR[d[0]];
+  let bits = '101';
+  for (let i = 1; i <= 6; i++) bits += par[i - 1] === 'L' ? EAN13_L[d[i]] : EAN13_G[d[i]];
+  bits += '01010';
+  for (let i = 7; i <= 12; i++) bits += EAN13_R[d[i]];
+  return bits + '101';
+}
+
+const CODE39_PADROES = {
+  0: '101001101101', 1: '110100101011', 2: '101100101011', 3: '110110010101',
+  4: '101001101011', 5: '110100110101', 6: '101100110101', 7: '101001011011',
+  8: '110100101101', 9: '101100101101', A: '110101001011', B: '101101001011',
+  C: '110110100101', D: '101011001011', E: '110101100101', F: '101101100101',
+  G: '101010011011', H: '110101001101', I: '101101001101', J: '101011001101',
+  K: '110101010011', L: '101101010011', M: '110110101001', N: '101011010011',
+  O: '110101101001', P: '101101101001', Q: '101010110011', R: '110101011001',
+  S: '101101011001', T: '101011011001', U: '110010101011', V: '100110101011',
+  W: '110011010101', X: '100101101011', Y: '110010110101', Z: '100110110101',
+  '-': '100101011011', '.': '110010101101', ' ': '100110101101', $: '100100100101',
+  '/': '100100101001', '+': '100101001001', '%': '101001001001', '*': '100101101101',
+};
+
+function code39Binario(texto) {
+  const limpo = String(texto).toUpperCase().split('').filter((c) => CODE39_PADROES[c]).join('');
+  if (!limpo) return null;
+  return ('*' + limpo + '*').split('').map((c) => CODE39_PADROES[c]).join('0');
+}
+
+function codigoBarrasSVG(texto, altura = 40) {
+  const bits = /^\d{13}$/.test(texto) ? ean13Binario(texto) : code39Binario(texto);
+  if (!bits) return '';
+  const largura = bits.length * 2;
+  let barras = '';
+  for (let i = 0; i < bits.length; i++) {
+    if (bits[i] === '1') barras += `<rect x="${i * 2}" y="0" width="2" height="${altura}"/>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${largura} ${altura + 12}" width="${largura}" height="${altura + 12}"><g fill="#000">${barras}<text x="${largura / 2}" y="${altura + 10}" font-size="10" text-anchor="middle" font-family="monospace">${escapar(texto)}</text></g></svg>`;
+}
+
+function abrirModalEtiqueta(id) {
+  const p = estado.produtos.find((x) => x.id === id);
+  if (!p) return;
+  estado.etiquetaProduto = p;
+  $('#tituloEtiqueta').textContent = `Etiquetas — ${p.nome}`;
+  $('#infoEtiqueta').textContent = `Código ${p.codigo} · ${brl(p.preco)}`;
+  $('#qtdEtiqueta').value = 6;
+  modal('modalEtiqueta', true);
+}
+
+$('#btnImprimirEtiqueta').addEventListener('click', () => {
+  const p = estado.etiquetaProduto;
+  if (!p) return;
+  const qtd = Math.min(200, Math.max(1, Number($('#qtdEtiqueta').value) || 1));
+  const codigo = String(p.codigo || '').trim();
+  if (!codigo) return toast('Produto sem código para o código de barras', 'erro');
+  const barra = codigoBarrasSVG(codigo);
+  if (!barra) return toast('Código inválido para gerar etiqueta', 'erro');
+  $('#etiquetas').innerHTML = Array.from({ length: qtd }, () => `
+    <div class="etiqueta">
+      <div class="et-nome">${escapar(p.nome)}</div>
+      ${barra}
+      <div class="et-preco">${brl(p.preco)}</div>
+    </div>`).join('');
+  modal('modalEtiqueta', false);
+  setTimeout(() => window.print(), 150);
+});
+
+$('#btnFecharEtiqueta').addEventListener('click', () => modal('modalEtiqueta', false));
+
+/* ---------- cupom termico (ESC/POS) ---------- */
+
+function colunasCupom() {
+  return Number(estado.cfg?.cupom?.colunas) === 48 ? 48 : 32;
+}
+
+function linhasTermico(venda, colunas) {
+  const centro = (t) => {
+    t = String(t).slice(0, colunas);
+    return ' '.repeat(Math.max(0, Math.floor((colunas - t.length) / 2))) + t;
+  };
+  const esqdir = (a, b) => {
+    a = String(a);
+    b = String(b);
+    return a.slice(0, Math.max(1, colunas - b.length - 1)) + ' '.repeat(Math.max(1, colunas - a.length - b.length)) + b;
+  };
+  const l = [];
+  const loja = String(estado.cfg?.loja?.nome || '').trim();
+  if (loja) l.push(centro(loja.toUpperCase()));
+  if (estado.cfg?.loja?.cnpj) l.push(centro(`CNPJ: ${estado.cfg.loja.cnpj}`));
+  l.push('-'.repeat(colunas));
+  l.push(centro(`CUPOM NAO FISCAL #${venda.id}`));
+  l.push('-'.repeat(colunas));
+  for (const i of venda.itens) {
+    l.push(String(i.nome).slice(0, colunas));
+    l.push(esqdir(`  ${i.qtd} x ${brl(i.precoUnit)}`, brl(i.total)));
+  }
+  l.push('-'.repeat(colunas));
+  l.push(esqdir('SUBTOTAL', brl(venda.subtotal)));
+  if (Number(venda.desconto) > 0) l.push(esqdir('DESCONTO', '-' + brl(venda.desconto)));
+  l.push(esqdir('TOTAL', brl(venda.total)));
+  for (const p of venda.pagamentos) l.push(esqdir(String(p.forma).toUpperCase(), brl(p.valor)));
+  if (Number(venda.troco) > 0) l.push(esqdir('TROCO', brl(venda.troco)));
+  l.push('-'.repeat(colunas));
+  l.push(centro(new Date(venda.data).toLocaleString('pt-BR')));
+  l.push(centro(`Operador: ${venda.operador}`));
+  const msg = String(estado.cfg?.cupom?.mensagem || '').trim();
+  if (msg) {
+    l.push('');
+    l.push(centro(msg.slice(0, colunas)));
+  }
+  return l;
+}
+
+function imprimirTermica(venda) {
+  $('#termicaTexto').textContent = linhasTermico(venda, colunasCupom()).join('\n');
+  setTimeout(() => window.print(), 150);
+}
+
+function escPosBytes(venda, colunas) {
+  const linhas = linhasTermico(venda, colunas);
+  const enc = new TextEncoder();
+  const partes = [];
+  const push = (...bytes) => partes.push(Uint8Array.from(bytes));
+  push(0x1b, 0x40); // ESC @ reinicia
+  push(0x1b, 0x61, 0x01); // centralizar
+  push(0x1d, 0x21, 0x11); // fonte grande (nome da loja)
+  partes.push(enc.encode(String(estado.cfg?.loja?.nome || 'PDV').slice(0, colunas) + '\n'));
+  push(0x1d, 0x21, 0x00); // fonte normal
+  push(0x1b, 0x61, 0x00); // esquerda
+  partes.push(enc.encode(linhas.slice(1).join('\n') + '\n\n\n'));
+  push(0x1d, 0x56, 0x42, 0x00); // corte parcial
+  const total = partes.reduce((s, p) => s + p.length, 0);
+  const saida = new Uint8Array(total);
+  let off = 0;
+  for (const p of partes) {
+    saida.set(p, off);
+    off += p.length;
+  }
+  return saida;
+}
+
+function baixarPrn(venda) {
+  baixarArquivo(escPosBytes(venda, colunasCupom()), `cupom-${venda.id}.prn`, 'application/octet-stream');
+}
+
 /* ---------- init ---------- */
 
 verificarSessao();
+
+/* ---------- PWA ---------- */
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}

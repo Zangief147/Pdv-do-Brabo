@@ -17,6 +17,8 @@ const padrao = () => ({
   seqCliente: 1,
   ordens: [],
   seqOS: 1,
+  comandas: [],
+  seqComanda: 1,
   usuarios: [],
   seqUsuario: 1,
   sessoes: {},
@@ -25,7 +27,7 @@ const padrao = () => ({
   seqFechamento: 1,
   configuracao: {
     loja: { nome: '', cnpj: '', endereco: '', telefone: '' },
-    cupom: { mensagem: 'Obrigado pela preferência! Volte sempre.' },
+    cupom: { mensagem: 'Obrigado pela preferência! Volte sempre.', colunas: 32 },
   },
 });
 
@@ -34,10 +36,10 @@ let db = null;
 function migrar(dados) {
   const base = padrao();
   const d = { ...base, ...dados };
-  for (const chaveLista of ['produtos', 'vendas', 'usuarios', 'fechamentos', 'clientes', 'ordens']) {
+  for (const chaveLista of ['produtos', 'vendas', 'usuarios', 'fechamentos', 'clientes', 'ordens', 'comandas']) {
     if (!Array.isArray(d[chaveLista])) d[chaveLista] = [];
   }
-  for (const chaveNum of ['seqProduto', 'seqVenda', 'seqUsuario', 'seqFechamento', 'seqCliente', 'seqOS']) {
+  for (const chaveNum of ['seqProduto', 'seqVenda', 'seqUsuario', 'seqFechamento', 'seqCliente', 'seqOS', 'seqComanda']) {
     if (!Number.isInteger(d[chaveNum])) d[chaveNum] = base[chaveNum];
   }
   if (!d.sessoes || typeof d.sessoes !== 'object') d.sessoes = {};
@@ -50,6 +52,7 @@ function migrar(dados) {
   if (!d.configuracao || typeof d.configuracao !== 'object') d.configuracao = base.configuracao;
   if (!d.configuracao.loja || typeof d.configuracao.loja !== 'object') d.configuracao.loja = base.configuracao.loja;
   if (!d.configuracao.cupom || typeof d.configuracao.cupom !== 'object') d.configuracao.cupom = base.configuracao.cupom;
+  if (![32, 48].includes(d.configuracao.cupom.colunas)) d.configuracao.cupom.colunas = 32;
   return d;
 }
 

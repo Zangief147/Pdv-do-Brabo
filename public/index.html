@@ -6,6 +6,12 @@
   <title>PDV — Ponto de Venda</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛒</text></svg>">
   <link rel="stylesheet" href="style.css">
+  <meta name="theme-color" content="#059669">
+  <meta name="description" content="PDV do Brabo — ponto de venda completo">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 </head>
 <body>
   <!-- ===== LOGIN / PRIMEIRO ACESSO ===== -->
@@ -36,6 +42,7 @@
         <button class="aba ativa" data-aba="venda">Venda</button>
         <button class="aba" data-aba="produtos">Produtos</button>
         <button class="aba" data-aba="clientes">Clientes</button>
+        <button class="aba" data-aba="mesas">Mesas</button>
         <button class="aba" data-aba="os">Ordens</button>
         <button class="aba" data-aba="historico">Histórico</button>
         <button class="aba" data-aba="relatorios">Relatórios</button>
@@ -117,6 +124,15 @@
       </section>
 
       <!-- ===== ORDENS DE SERVIÇO ===== -->
+      <!-- ===== MESAS / COMANDAS ===== -->
+      <section id="aba-mesas" class="painel">
+        <div class="barra">
+          <input id="novaMesa" type="text" placeholder="Nome da mesa/comanda (ex.: Mesa 7, Balcão 2...)" style="flex:1">
+          <button id="btnAbrirMesa" class="btn primario">+ Abrir mesa</button>
+        </div>
+        <div id="gradeMesas" class="grade-mesas"></div>
+      </section>
+
       <section id="aba-os" class="painel">
         <div class="barra">
           <input id="filtroOS" type="text" placeholder="Filtrar por cliente ou aparelho...">
@@ -207,6 +223,12 @@
             <label class="lbl-interna">Telefone <input id="cfgTelefone"></label>
             <h3>Mensagem do cupom</h3>
             <textarea id="cfgMensagem" rows="3"></textarea>
+            <label class="lbl-interna">Colunas do cupom térmico
+              <select id="cfgColunas">
+                <option value="32">32 colunas (impressora 58 mm)</option>
+                <option value="48">48 colunas (impressora 80 mm)</option>
+              </select>
+            </label>
             <button id="btnSalvarConfig" class="btn primario">Salvar</button>
           </div>
           <div class="caixa-form">
@@ -227,6 +249,53 @@
   </div>
 
   <!-- ===== MODAL PAGAMENTO ===== -->
+  <!-- ===== MODAL COMANDA ===== -->
+  <div id="modalComanda" class="modal hidden">
+    <div class="modal-caixa" style="max-width:680px;width:96%">
+      <h2 id="tituloComanda">Comanda</h2>
+      <div class="pag-form">
+        <select id="selComandaProduto"></select>
+        <input id="qtdComanda" type="number" min="0.001" step="any" value="1" placeholder="Qtd">
+        <button id="btnAddItemComanda" class="btn primario">Adicionar</button>
+      </div>
+      <table class="tabela">
+        <thead><tr><th>Item</th><th>Qtd</th><th>Unit.</th><th>Total</th><th></th></tr></thead>
+        <tbody id="corComanda"></tbody>
+      </table>
+      <div class="linha total"><span>Total</span><span id="totalComanda"></span></div>
+      <div class="pag-form">
+        <select id="selFormaComanda">
+          <option value="dinheiro">Dinheiro</option>
+          <option value="debito">Cartão débito</option>
+          <option value="credito">Cartão crédito</option>
+          <option value="pix">PIX</option>
+          <option value="fiado">Fiado (a receber)</option>
+        </select>
+        <select id="selClienteComanda" class="hidden"></select>
+        <input id="descComanda" type="number" min="0" step="0.01" value="0" placeholder="Desconto R$">
+        <input id="pagoComanda" type="number" min="0" step="0.01" placeholder="Valor pago (vazio = total)">
+      </div>
+      <div class="modal-acoes">
+        <button id="btnFinalizarComanda" class="btn primario">Finalizar + cupom</button>
+        <button id="btnCancelarComanda" class="btn perigo">Cancelar comanda</button>
+        <button id="btnFecharComanda" class="btn secundario">Voltar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== MODAL ETIQUETAS ===== -->
+  <div id="modalEtiqueta" class="modal hidden">
+    <div class="modal-caixa">
+      <h2 id="tituloEtiqueta">Etiquetas</h2>
+      <p id="infoEtiqueta"></p>
+      <label>Quantidade de etiquetas <input id="qtdEtiqueta" type="number" min="1" max="200" value="6"></label>
+      <div class="modal-acoes">
+        <button id="btnImprimirEtiqueta" class="btn primario">Imprimir</button>
+        <button id="btnFecharEtiqueta" class="btn secundario">Voltar</button>
+      </div>
+    </div>
+  </div>
+
   <div id="modalPagamento" class="modal hidden">
     <div class="modal-caixa">
       <h2>Pagamento</h2>
@@ -468,6 +537,8 @@
     <div class="cupom-conteudo"></div>
   </div>
   <div id="relImpressao" class="relatorio-print"></div>
+  <div id="termica" class="termica"><pre id="termicaTexto"></pre></div>
+  <div id="etiquetas" class="etiquetas-print"></div>
 
   <div id="toast" class="toast hidden"></div>
   <script src="app.js"></script>
