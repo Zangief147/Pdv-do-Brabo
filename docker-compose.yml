@@ -1,0 +1,14 @@
+# PDV do Brabo — orquestração opcional
+# Subir:   docker compose up -d
+# Parar:   docker compose down
+# Dados ficam em ./data (volume montado)
+services:
+  pdv:
+    build: .
+    image: pdv-do-brabo:latest
+    container_name: pdv-do-brabo
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

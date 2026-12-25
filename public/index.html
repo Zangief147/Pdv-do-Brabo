@@ -98,7 +98,7 @@
         </div>
         <table class="tabela">
           <thead>
-            <tr><th>Código</th><th>Nome</th><th>Un.</th><th>Preço</th><th>Custo</th><th>Estoque</th><th>Ações</th></tr>
+            <tr><th>Código</th><th>Nome</th><th>Un.</th><th>Preço</th><th>Custo</th><th>Margem</th><th>Estoque</th><th>Ações</th></tr>
           </thead>
           <tbody id="corProdutos"></tbody>
         </table>
@@ -130,6 +130,11 @@
 
       <!-- ===== HISTÓRICO ===== -->
       <section id="aba-historico" class="painel">
+        <div class="barra">
+          <label class="campo-data">Operador
+            <select id="filtroOperador" style="padding:8px;border:1px solid var(--borda);border-radius:6px"><option value="">Todos</option></select>
+          </label>
+        </div>
         <table class="tabela">
           <thead>
             <tr><th>#</th><th>Data</th><th>Itens</th><th>Total</th><th>Pagamento</th><th>Operador</th><th>Ações</th></tr>
@@ -212,6 +217,9 @@
             <h3>Manutenção</h3>
             <p id="infoVersao"></p>
             <button id="btnBackup" class="btn secundario">⬇ Baixar backup do banco</button>
+            <label class="lbl-interna" style="margin-top:10px">Restaurar backup (substitui tudo!)
+              <input id="cfgRestaurar" type="file" accept="application/json,.json">
+            </label>
           </div>
         </div>
       </section>

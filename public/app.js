@@ -530,6 +530,7 @@ async function renderProdutos(filtro = '') {
         <td>${escapar(p.unidade)}</td>
         <td>${brl(p.preco)}</td>
         <td>${brl(p.custo || 0)}</td>
+        <td>${estado.usuario.role === 'admin' ? margemTexto(p) : ''}</td>
         <td class="${p.estoque <= 3 ? 'estoque-baixo' : ''}">${p.estoque}</td>
         <td>
           ${estado.usuario.role === 'admin' ? `<button class="btn secundario mini" data-entrada="${p.id}">＋ Estq</button>` : ''}
@@ -649,6 +650,14 @@ $('#formProduto').addEventListener('submit', async (e) => {
     toast(err.message, 'erro');
   }
 });
+
+function margemTexto(p) {
+  const custo = Number(p.custo) || 0;
+  if (!Number.isFinite(Number(p.preco)) || Number(p.preco) <= 0) return '—';
+  if (custo <= 0) return '100%';
+  const m = Math.round(((Number(p.preco) - custo) / Number(p.preco)) * 1000) / 10;
+  return `${m}%`;
+}
 
 function graficoDias(porDia) {
   const max = Math.max(...porDia.map((d) => d.total), 1);
@@ -820,6 +829,16 @@ $('#btnFecharExtrato').addEventListener('click', () => modal('modalExtrato', fal
 async function carregarHistorico() {
   const vendas = await api('vendas?limite=200');
   estado.vendasCache = vendas;
+  const operadores = [...new Set(vendas.map((v) => v.operador))];
+  const filtroAtual = $('#filtroOperador').value;
+  $('#filtroOperador').innerHTML = '<option value="">Todos</option>' +
+    operadores.map((o) => `<option${o === filtroAtual ? ' selected' : ''}>${escapar(o)}</option>`).join('');
+  renderHistorico();
+}
+
+function renderHistorico() {
+  const filtro = $('#filtroOperador').value;
+  const vendas = estado.vendasCache.filter((v) => !filtro || v.operador === filtro);
   $('#corHistorico').innerHTML = vendas.length
     ? vendas
         .map((v) => {
@@ -860,6 +879,9 @@ async function carregarHistorico() {
     })
   );
 }
+
+$('#filtroOperador').addEventListener('change', renderHistorico);
+
 
 /* ---------- relatórios ---------- */
 
@@ -1068,6 +1090,7 @@ async function carregarResumo() {
     <div class="card-resumo"><div class="rotulo">Faturamento hoje</div><div class="valor">${brl(r.faturamento)}</div></div>
     ${r.aberto ? `<div class="card-resumo"><div class="rotulo">Dinheiro no caixa</div><div class="valor">${brl(r.dinheiroEsperado)}</div></div>` : ''}
     ${r.canceladasHoje ? `<div class="card-resumo negativo"><div class="rotulo">Canceladas hoje</div><div class="valor">${r.canceladasHoje}</div></div>` : ''}
+    ${r.valorEstoqueCusto !== undefined ? `<div class="card-resumo"><div class="rotulo">Estoque a custo</div><div class="valor">${brl(r.valorEstoqueCusto)}</div></div>` : ''}
     ${Object.entries(r.porForma)
       .map(([forma, valor]) => `<div class="card-resumo"><div class="rotulo">${forma}</div><div class="valor">${brl(valor)}</div></div>`)
       .join('')}
@@ -1206,13 +1229,41 @@ function renderOs(filtro) {
         <td>${escapar(o.aparelho)}${o.descricao ? `<div style="font-size:.78rem;color:var(--cinza)">${escapar(o.descricao)}</div>` : ''}</td>
         <td class="num"><strong>${brl(o.valor)}</strong></td>
         <td><span class="badge-status ${o.status}">${rotuloStatus[o.status] || escapar(o.status)}</span></td>
-        <td><button class="btn secundario mini" data-os="${o.id}">Editar</button></td>
+        <td>
+          <button class="btn secundario mini" data-os-imprimir="${o.id}">🖨</button>
+          <button class="btn secundario mini" data-os="${o.id}">Editar</button>
+        </td>
       </tr>`
     )
     .join('') || '<tr><td colspan="6" style="color:#94a3b8;padding:20px;text-align:center">Nenhuma ordem cadastrada</td></tr>';
   $('#corOS').querySelectorAll('[data-os]').forEach((b) =>
     b.addEventListener('click', () => abrirModalOS(Number(b.dataset.os)))
   );
+  $('#corOS').querySelectorAll('[data-os-imprimir]').forEach((b) =>
+    b.addEventListener('click', () => imprimirOS(Number(b.dataset.osImprimir)))
+  );
+}
+
+function imprimirOS(id) {
+  const os = estado.ordens.find((x) => x.id === id);
+  if (!os) return;
+  const loja = estado.cfg?.loja || {};
+  const linhasStatus = {
+    aberta: 'ABERTA', em_andamento: 'EM ANDAMENTO', pronta: 'PRONTA',
+    entregue: 'ENTREGUE', cancelada: 'CANCELADA',
+  };
+  $('#relImpressao').innerHTML = `
+    <h1>${escapar(loja.nome || 'PDV Express')} — Ordem de serviço #${os.id}</h1>
+    <p>Cliente: <strong>${escapar(os.cliente)}</strong> · Status: ${linhasStatus[os.status] || escapar(os.status)}</p>
+    <table><tbody>
+      <tr><th>Aparelho / item</th><td>${escapar(os.aparelho)}</td></tr>
+      <tr><th>Descrição</th><td>${escapar(os.descricao) || '—'}</td></tr>
+      <tr><th>Valor orçado</th><td>${brl(os.valor)}</td></tr>
+      <tr><th>Criada em</th><td>${new Date(os.criadoEm).toLocaleString('pt-BR')}</td></tr>
+      <tr><th>Última atualização</th><td>${new Date(os.atualizadaEm).toLocaleString('pt-BR')}</td></tr>
+    </tbody></table>
+    <p style="margin-top:24px">_____________________________________<br>${escapar(os.cliente)} — assinatura</p>`;
+  setTimeout(() => window.print(), 150);
 }
 
 function abrirModalOS(id = null) {
@@ -1367,6 +1418,24 @@ $('#btnRemoverLogo').addEventListener('click', () => {
   $('#cfgLogoPreview').classList.add('hidden');
   $('#cfgLogoPreview').removeAttribute('src');
   toast('Logo removida (salve para aplicar)', 'ok');
+});
+
+$('#cfgRestaurar').addEventListener('change', async () => {
+  const arquivo = $('#cfgRestaurar').files[0];
+  if (!arquivo) return;
+  try {
+    const dados = JSON.parse(await arquivo.text());
+    if (!confirm(`Restaurar backup? Isso substitui TODOS os dados atuais (${dados.produtos?.length || 0} produtos, ${dados.vendas?.length || 0} vendas, ${dados.usuarios?.length || 0} usu\u00e1rios). Um c\u00f3pia do banco atual ser\u00e1 guardada em data/backups/ antes.`)) {
+      $('#cfgRestaurar').value = '';
+      return;
+    }
+    const r = await api('restaurar', { method: 'POST', body: dados });
+    toast(`Banco restaurado: ${r.produtos} produtos, ${r.vendas} vendas, ${r.usuarios} usu\u00e1rios`, 'ok');
+    setTimeout(() => { try { localStorage.removeItem('pdvToken'); } catch {} location.reload(); }, 1500);
+  } catch (err) {
+    toast(`Falha na restaura\u00e7\u00e3o: ${err.message}`, 'erro');
+    $('#cfgRestaurar').value = '';
+  }
 });
 
 $('#btnSalvarConfig').addEventListener('click', async () => {

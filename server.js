@@ -4,14 +4,15 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { carregar, salvar, DB_FILE, DATA_DIR } = require('./db');
+const { carregar, salvar, substituir, DB_FILE, DATA_DIR } = require('./db');
+const os = require('os');
 const sea = require('node:sea');
 const ehSea = sea.isSea();
 
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const VERSAO = '4.2.0';
+const VERSAO = '5.0.0';
 const SESSAO_MS = 12 * 60 * 60 * 1000;
 const LOGIN_MAX_TENTATIVAS = Number(process.env.PDV_LOGIN_MAX_TENTATIVAS) || 8;
 const LOGIN_JANELA_MS = Number(process.env.PDV_LOGIN_JANELA_MS) || 5 * 60 * 1000;
@@ -34,11 +35,18 @@ const MIME = {
 
 const brl = (n) => Math.round(Number(n) * 100) / 100;
 
+const SEGURANCA = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+};
+
 function json(res, status, corpo, extraHeaders = {}) {
   const buf = Buffer.from(JSON.stringify(corpo));
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': buf.length,
+    ...SEGURANCA,
     ...extraHeaders,
   });
   res.end(buf);
@@ -539,7 +547,7 @@ async function rotear(req, res, url) {
         });
       }
     }
-    return {
+    const resp = {
       caixa: caixaJSON(propria || { aberto: false, fundo: 0 }),
       aberto: !!propria?.aberto,
       fundo: brl(propria?.fundo || 0),
@@ -550,10 +558,29 @@ async function rotear(req, res, url) {
       movimentacoes: propria?.movimentacoes.slice(-50) || [],
       vendas: doDia.length,
       canceladasHoje: dbLocal.vendas.filter((v) => v.canceladaEm && new Date(v.canceladaEm).getTime() >= inicioDia).length,
-      faturamento: brl(doDia.reduce((s, v) => s + v.total, 0)),
+      faturamento: brl(doDia.reduce((s2, v) => s2 + v.total, 0)),
       porForma,
       estoqueBaixo: dbLocal.produtos.filter((p) => p.estoque <= 3).map(produtoJSON),
     };
+    if (usuario.role === 'admin') {
+      resp.valorEstoqueCusto = brl(dbLocal.produtos.reduce((s2, p) => s2 + p.estoque * (p.custo || 0), 0));
+    }
+    return resp;
+  }
+
+  if (pathname === '/api/restaurar' && method === 'POST') {
+    if (!exigirAdmin({ usuario }, res)) return;
+    const corpo = await lerCorpo(req);
+    for (const chave of ['produtos', 'vendas', 'usuarios']) {
+      if (!Array.isArray(corpo[chave])) return json(res, 400, { erro: `Backup inv\u00e1lido: falta "${chave}"` });
+    }
+    try {
+      if (!fs.existsSync(BACKUPS_DIR)) fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+      fs.copyFileSync(DB_FILE, path.join(BACKUPS_DIR, `pre-restauracao-${new Date().toISOString().replace(/[:]/g, '-')}.json`));
+    } catch {}
+    const contagens = substituir(corpo);
+    audit(usuario, 'banco-restaurado', contagens);
+    return json(res, 200, { ok: true, ...contagens });
   }
 
   if (pathname === '/api/resumo' && method === 'GET') {
@@ -1103,15 +1130,16 @@ function servirArquivo(res, pathname) {
         'Content-Type': mime,
         'Cache-Control': 'no-cache',
         'Content-Length': dados.length,
+        ...SEGURANCA,
       });
       return res.end(dados);
     }
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Não encontrado');
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...SEGURANCA }).end('Não encontrado');
     return;
   }
   const arquivo = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!arquivo.startsWith(PUBLIC_DIR)) {
-    res.writeHead(403).end('Proibido');
+    res.writeHead(403, SEGURANCA).end('Proibido');
     return;
   }
   fs.readFile(arquivo, (err, dados) => {
@@ -1119,7 +1147,7 @@ function servirArquivo(res, pathname) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Não encontrado');
       return;
     }
-    res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-cache', ...SEGURANCA });
     res.end(dados);
   });
 }
@@ -1146,6 +1174,15 @@ server.on('error', (err) => {
 server.listen(PORT, HOST, () => {
   const endereco = `http://localhost:${PORT}`;
   console.log(`PDV v${VERSAO} rodando em ${endereco}`);
+  try {
+    for (const lista of Object.values(os.networkInterfaces())) {
+      for (const iface of lista || []) {
+        if (iface.family === 'IPv4' && !iface.internal) {
+          console.log(`  tambem em http://${iface.address}:${PORT} (rede local)`);
+        }
+      }
+    }
+  } catch {}
   if (ehSea && process.env.PDV_DEBUG_SEA) {
     for (const chave of ['index.html', 'app.js', 'style.css']) {
       let bytes = null;

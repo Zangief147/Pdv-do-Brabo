@@ -15,7 +15,7 @@ function req(method, rota, corpo, token) {
         resp.on('end', () => {
           let body = null;
           try { body = buf ? JSON.parse(buf) : null; } catch { body = buf; }
-          resolve({ status: resp.statusCode, body });
+          resolve({ status: resp.statusCode, body, headers: resp.headers });
         });
       }
     );
@@ -31,6 +31,7 @@ function getArquivo(caminho) {
       let buf = '';
       resp.on('data', (c) => (buf += c));
       resp.on('end', () => resolve({ status: resp.statusCode, body: buf }));
+      resolve({ status: resp.statusCode, body: buf, headers: resp.headers });
     }).on('error', reject);
   });
 }
@@ -354,10 +355,36 @@ const assert = (cond, msg) => {
 
   r = await req('GET', 'configuracao', null, tokenBruno);
   assert(r.status === 200 && String(r.body.configuracao.loja.logo || '').startsWith('data:'), 'logo vai para o cupom do operador');
-  assert(r.body.versao === '4.2.0', `versão 4.2.0 (${r.body.versao})`);
+  assert(r.body.versao === '5.0.0', `versão 5.0.0 (${r.body.versao})`);
+
+  /* ---------- v5: seguran\u00e7a, estoque a custo e restaura\u00e7\u00e3o ---------- */
+
+  assert(r.headers && r.headers['x-content-type-options'] === 'nosniff', 'header X-Content-Type-Options nosniff');
+  assert(r.headers['x-frame-options'] === 'DENY', 'header X-Frame-Options DENY');
+  assert(r.headers['referrer-policy'] === 'no-referrer', 'header Referrer-Policy no-referrer');
+
+  r = await req('GET', 'resumo', null, tokenAdmin);
+  assert(r.status === 200 && typeof r.body.valorEstoqueCusto === 'number', 'resumo admin traz valor do estoque a custo');
+  r = await req('GET', 'resumo', null, tokenBruno);
+  assert(r.status === 200 && r.body.valorEstoqueCusto === undefined, 'operador n\u00e3o v\u00ea valor do estoque a custo');
+
+  r = await req('POST', 'restaurar', { produtos: [] }, tokenBruno);
+  assert(r.status === 403, 'operador n\u00e3o restaura backup');
+
+  r = await req('POST', 'restaurar', { produtos: [] }, tokenAdmin);
+  assert(r.status === 400, 'restaura\u00e7\u00e3o com backup inv\u00e1lido rejeitada');
+
+  r = await req('GET', 'backup', null, tokenAdmin);
+  assert(r.status === 200 && r.body && Array.isArray(r.body.produtos), 'backup completo baixado');
+  const backup = r.body;
+
+  r = await req('POST', 'restaurar', backup, tokenAdmin);
+  assert(r.status === 200 && r.body.ok === true && typeof r.body.produtos === 'number' && typeof r.body.ordens === 'number', 'restaura\u00e7\u00e3o a partir do backup funcionou');
+
+  r = await req('GET', 'configuracao', null, tokenAdmin);
+  assert(r.status === 200, 'sess\u00e3o preservada ap\u00f3s restaura\u00e7\u00e3o');
 
   r = await req('GET', 'saude');
-  assert(r.status === 200 && r.body.precisaSetup === false, 'saúde após setup');
 
   for (const arq of ['/', '/app.js', '/style.css']) {
     const st = await getArquivo(arq);

@@ -1,4 +1,4 @@
-# PDV Express — Ponto de Venda v4.2
+# PDV Express — Ponto de Venda v5.0
 
 PDV web completo com **zero dependências externas**: exige apenas Node.js 18+.
 
@@ -10,7 +10,9 @@ node server.js
 
 Abra `http://localhost:3000` no navegador.
 
-> Porta/host alternativos: `PORT=4000 HOST=0.0.0.0 node server.js` · Testes: `node teste.js` · Executável: `node construir-exe.js`
+> Porta/host alternativos: `PORT=4000 HOST=0.0.0.0 node server.js` · Testes: `node teste.js` · Executável: `node construir-exe.js` · Docker: `docker compose up -d`
+
+Ao iniciar, o console mostra os **endereços IP da rede local** — perfeito para abrir o PDV no celular ou em outro terminal da loja (`http://SEU-IP:3000`).
 
 ## Executável (sem instalar Node)
 
@@ -60,7 +62,13 @@ Ao abrir o sistema pela primeira vez, a tela inicial pede a criação do **usuá
 - **Ordens de serviço**: aba própria com CRUD (cliente, aparelho/item, descrição, valor orçado) e fluxo de status (aberta → em andamento → pronta → entregue, ou cancelada), filtro por texto e por status; exclusão só para admin, tudo registrado na auditoria
 - **Cupom com logo**: o admin envia a logo da loja em **Ajustes** (recebida, redimensionada e salva no banco); sai no topo de todos os cupons impressos
 - **Teclado de toque**: clicar na quantidade de um item do carrinho abre um **teclado numérico grande** para digitar a quantidade exata (ideal para tablet/balança), com vírgula decimal e correção
-- **Segurança**: senhas com scrypt + salt, sessões com expiração (12h), preços validados no servidor, todas as rotas exigem login, limitador de tentativas no login (8 erros em 5 min bloqueiam temporariamente), graceful shutdown (SIGINT/SIGTERM preservam o banco)
+- **Impressão de ordem de serviço**: cada ordem tem botão de impressão com os dados do cliente, aparelho, descrição, valor e linha de **assinatura do cliente**
+- **Restauração de backup** (admin): em Ajustes, envie um arquivo de backup JSON e o banco volta ao estado salvo — antes de substituir, o sistema **guarda uma cópia de segurança automática** do banco atual em `data/backups/pre-restauracao-*` (as sessões ativas são preservadas)
+- **Margem de lucro por produto** (admin): coluna na tabela de produtos mostrando o percentual (preço − custo) ÷ preço
+- **Valor do estoque a custo** (admin): cartão no resumo com quanto há de mercadoria parada, somado pelo custo
+- **Filtro por operador no histórico**: selecione um operador e veja somente as vendas dele
+- **Docker opcional**: `Dockerfile` + `docker-compose.yml` prontos para hospedar em servidor/VPS — `docker compose up -d` sobe na porta 3000 com os dados persistidos em `./data`
+- **Segurança**: senhas com scrypt + salt, sessões com expiração (12h), preços validados no servidor, todas as rotas exigem login, limitador de tentativas no login (8 erros em 5 min bloqueiam temporariamente), graceful shutdown (SIGINT/SIGTERM preservam o banco) e **cabeçalhos de segurança HTTP** (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`)
 
 ## Dados
 
@@ -76,8 +84,9 @@ rm -rf data
 pdv/
 ├── server.js        # API REST + servidor estático (http puro)
 ├── db.js            # persistência JSON (inclui migração de caixa único → multi-caixa)
-├── teste.js         # 112 testes end-to-end
+├── teste.js         # 121 testes end-to-end
 ├── construir-exe.js # gera o executável único (SEA do Node 22)
+├── Dockerfile / docker-compose.yml  # hospedagem opcional em servidor
 ├── data/db.json     # base de dados (gerado em runtime)
 ├── data/auditoria.log  # trilha de auditoria (JSON por linha)
 └── public/
@@ -109,6 +118,7 @@ pdv/
 | GET | `/api/auditoria?limite=` | admin | trilha de auditoria |
 | GET | `/api/operadores` · POST/PUT/DELETE | admin | gestão de usuários |
 | GET | `/api/backup` | admin | download do banco |
+| POST | `/api/restaurar` | admin | restaura backup (cópia prévia automática) |
 | GET/POST | `/api/clientes` | logado | cadastro de clientes |
 | GET/PUT/DELETE | `/api/clientes/:id` | logado / DELETE admin | cliente + extrato |
 | POST | `/api/clientes/:id/receber` | logado | recebimento de fiado |

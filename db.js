@@ -71,4 +71,12 @@ function salvar() {
   fs.renameSync(tmp, DB_FILE);
 }
 
-module.exports = { carregar, salvar, DB_FILE, DATA_DIR };
+function substituir(dados) {
+  const novo = migrar(dados);
+  novo.sessoes = { ...novo.sessoes, ...db.sessoes };
+  db = novo;
+  salvar();
+  return { produtos: novo.produtos.length, vendas: novo.vendas.length, usuarios: novo.usuarios.length, ordens: novo.ordens.length };
+}
+
+module.exports = { carregar, salvar, substituir, DB_FILE, DATA_DIR };
